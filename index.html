@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+  <title>WebVR Geometri uji coba</title>
+  <!-- A-Frame -->
+  <script src="https://aframe.io/releases/1.4.1/aframe.min.js"></script>
+  <!-- MediaPipe Hands (CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+  <style>
+    body, html { margin:0; height:100%; }
+    #ui { position: absolute; left: 8px; top: 8px; z-index: 10; font-family: sans-serif; }
+    #ui button { padding: 8px 10px; margin:4px; font-size:14px; }
+    #videoFeed { position:absolute; right:8px; bottom:8px; width:120px; height:90px; opacity:.85; border-radius:6px; border:2px solid rgba(255,255,255,.2); }
+    #hint { position:absolute; left:8px; bottom:8px; z-index:10; color:white; text-shadow:0 1px 4px black; }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    <button id="btn-next">Objek Berikutnya -></button>
+    <button id="btn-vr">Enter VR</button>
+    <button id="btn-reset">Reset</button>
+  </div>
+  <div id="hint">Tempelkan ibu jari & telunjuk untuk memilih & geser untuk memutar — atau sentuh layar untuk drag.</div>
+  <!-- small video preview for debugging on device >
+  <video id="videoFeed" autoplay playsinline muted></video-->
+
+  <a-scene id="scene" renderer="antialias: true;" vr-mode-ui="enterVRButton: #btn-vr">
+    <a-assets>
+      <!-- simple material placeholder if needed -->
+    </a-assets>
+
+    <!-- Camera +  (works for Cardboard by entering VR) -->
+    <a-entity id="cameraRig">
+      <a-entity id="camera" camera look-controls position="0 1.6 3"></a-entity>
+    </a-entity>
+
+    <!-- Light -->
+    <a-entity light="type: directional; intensity: 0.9" position="1 4 2"></a-entity>
+    <a-entity light="type: ambient; intensity: 0.6"></a-entity>
+
+    <!-- Ground / Grid -->
+    <!--a-plane rotation="-90 0 0" width="10" height="10" color="#111" opacity="0.2"></a-plane-->
+
+    <!-- Group that will hold the current solid -->
+    <a-entity id="solidGroup" position="0 1.4 0"></a-entity>
+
+    <!-- sky for contrast -->
+    <a-sky color="#87CEEB"></a-sky>
+  </a-scene>
+
+  <script>
+  // --- Utility: available shapes ---
+  const shapes = [
+    { name: 'Cube', el: (id)=>`<a-box id="${id}" depth="1" height="1" width="1" position="0 0 0" material="color: #FF7043; metalness:0.1; roughness:0.5"></a-box>` },
+    { name: 'Sphere', el: (id)=>`<a-sphere id="${id}" radius="0.6" position="0 0 0" material="color: #42A5F5; metalness:0.1; roughness:0.5"></a-sphere>` },
+    { name: 'Cylinder', el: (id)=>`<a-cylinder id="${id}" radius="0.5" height="1.2" position="0 0 0" material="color: #AB47BC; metalness:0.1; roughness:0.5"></a-cylinder>` },
+    { name: 'Cone', el: (id)=>`<a-cone id="${id}" radius-top="0.0" radius-bottom="0.6" height="1.2" position="0 0 0" material="color: #66BB6A; metalness:0.1; roughness:0.5"></a-cone>` },
+    { name: 'Torus', el: (id)=>`<a-torus id="${id}" radius="0.6" radius-tubular="0.2" position="0 0 0" material="color: #FFEB3B; metalness:0.1; roughness:0.5"></a-torus>` }
+  ];
+
+  let idxShape = 0;
+  const scene = document.querySelector('#scene');
+  const group = document.querySelector('#solidGroup');
+
+  function loadShape(i){
+    group.innerHTML = shapes[i].el('currentSolid');
+    // add a subtle rotation animation so it looks alive when idle
+    const el = document.getElementById('currentSolid');
+    if(el){
+      el.setAttribute('rotation', '0 30 0');
+    }
+  }
+
+  loadShape(idxShape);
+
+  document.getElementById('btn-next').addEventListener('click', ()=>{
+    idxShape = (idxShape + 1) % shapes.length;
+    loadShape(idxShape);
+  });
+
+  document.getElementById('btn-reset').addEventListener('click', ()=>{
+    const el = document.getElementById('currentSolid');
+    if(el){ el.object3D.rotation.set(0, THREE.Math.degToRad(30), 0); el.object3D.position.set(0,0,0); }
+  });
+
+  // --- Orbit-style drag control for object only ---
+(function orbitDrag(){
+  let dragging=false, lastX=0, lastY=0, target=null;
+  const obj = ()=>document.getElementById('currentSolid');
+
+  scene.canvas.addEventListener('touchstart', (ev)=>{
+    if(ev.touches.length===1){
+      dragging=true;
+      lastX = ev.touches[0].clientX;
+      lastY = ev.touches[0].clientY;
+      target = obj();
+    }
+  });
+
+  scene.canvas.addEventListener('touchmove', (ev)=>{
+    if(!dragging || !target) return;
+    const x = ev.touches[0].clientX;
+    const y = ev.touches[0].clientY;
+    const dx = x - lastX;
+    const dy = y - lastY;
+    lastX = x; lastY = y;
+
+    // Orbit effect: rotate object around its own axes
+    target.object3D.rotation.y += dx * 0.01;
+    target.object3D.rotation.x += dy * 0.01;
+  });
+
+  scene.canvas.addEventListener('touchend', ()=>{
+    dragging=false;
+    target = null;
+  });
+})();
+
+  // --- MediaPipe Hands setup ---
+  const videoElement = document.getElementById('videoFeed');
+  const hands = new Hands({locateFile: (file) => {
+    return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+  }});
+  hands.setOptions({
+    modelComplexity: 1,
+    maxNumHands: 1,
+    minDetectionConfidence: 0.7,
+    minTrackingConfidence: 0.6
+  });
+
+  // three.js references for raycasting
+  let threeCamera, threeScene, threeRenderer;
+  scene.addEventListener('loaded', ()=>{
+    threeRenderer = scene.renderer; // a-frame renderer
+    threeScene = scene.object3D;
+    threeCamera = document.querySelector('#camera').getObject3D('camera');
+  });
+
+  let cameraStream;
+  function startCamera(){
+    navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment'}, audio:false}).then(stream=>{
+      cameraStream = stream; videoElement.srcObject = stream;
+      const camera = new Camera(videoElement, { onFrame: async () => { await hands.send({image: videoElement}); }, width: 640, height: 480 });
+      camera.start();
+    }).catch(err=>{
+      console.warn('Camera start failed:', err);
+    });
+  }
+  startCamera();
+
+  // state for interaction
+  let isPinched = false;
+  let pinchStart = null; // {x,y}
+  let grabbed = null; // A-Frame element
+  let lastScreen = null;
+
+  function screenFromLandmark(landmark){
+    // landmark.x/y are normalized relative to video feed; map to screen pixels
+    const vw = videoElement.videoWidth || videoElement.clientWidth;
+    const vh = videoElement.videoHeight || videoElement.clientHeight;
+    return { x: landmark.x * vw, y: landmark.y * vh };
+  }
+
+  function detectPinch(landmarks){
+    // thumb tip = 4, index tip = 8
+    const t = landmarks[4];
+    const i = landmarks[8];
+    // Euclidean distance in normalized coords
+    const dx = t.x - i.x; const dy = t.y - i.y; const dz = t.z - i.z;
+    const d = Math.sqrt(dx*dx+dy*dy+dz*dz);
+    // threshold tuned empirically: pinch when small distance
+    return d < 0.05;
+  }
+
+  function tryGrab(screenX, screenY){
+    // Map screenX/Y (video pixels) to normalized viewport coords [0,1]
+    // Then to three.js NDC [-1,1]
+    const cw = window.innerWidth, ch = window.innerHeight;
+    // approximate because video may be smaller; map using video element position
+    const rect = videoElement.getBoundingClientRect();
+    // We'll use actual touch point on screen -> better for raycast: convert screen coord to NDC
+    const ndcX = (screenX / cw) * 2 - 1;
+    const ndcY = - (screenY / ch) * 2 + 1;
+
+    // create a three.js raycaster from camera
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera({x: ndcX, y: ndcY}, threeCamera);
+    const obj = document.getElementById('currentSolid');
+    if(!obj) return null;
+    const intersects = raycaster.intersectObject(obj.object3D, true);
+    if(intersects.length>0) return obj;
+    return null;
+  }
+
+  hands.onResults(results=>{
+    if(!results.multiHandLandmarks || results.multiHandLandmarks.length==0) {
+      // no hands detected: release
+      if(isPinched){ isPinched=false; grabbed=null; }
+      return;
+    }
+    const lm = results.multiHandLandmarks[0];
+    const pinch = detectPinch(lm);
+    // map landmark midpoint of thumb and index to screen coords using video bounding rect
+    const rect = videoElement.getBoundingClientRect();
+    const vw = videoElement.videoWidth || videoElement.clientWidth;
+    const vh = videoElement.videoHeight || videoElement.clientHeight;
+    // Use index tip as pointer
+    const index = lm[8];
+    // Convert normalized video coords to page coords
+    const sx = rect.left + index.x * rect.width;
+    const sy = rect.top + index.y * rect.height;
+
+    if(pinch && !isPinched){
+      // pinch just started
+      isPinched = true;
+      pinchStart = {x: sx, y: sy};
+      grabbed = tryGrab(sx, sy);
+      lastScreen = {x: sx, y: sy};
+      if(grabbed) grabbed.setAttribute('scale', '1.05 1.05 1.05');
+    } else if(pinch && isPinched){
+      // continue pinch -> if grabbed, rotate based on movement
+      if(grabbed){
+        const dx = sx - lastScreen.x;
+        const dy = sy - lastScreen.y;
+        // rotate: horizontal -> y axis, vertical -> x axis
+        grabbed.object3D.rotation.y += dx * 0.01;
+        grabbed.object3D.rotation.x += dy * 0.01;
+        lastScreen.x = sx; lastScreen.y = sy;
+      }
+    } else if(!pinch && isPinched){
+      // pinch released
+      isPinched=false;
+      if(grabbed){ grabbed.setAttribute('scale', '1 1 1'); }
+      grabbed = null;
+    }
+  });
+
+  // --- Simple diagnostics: draw landmarks on small canvas over video (optional) ---
+  // We'll use MediaPipe drawing utils (available via CDN). Create a hidden canvas overlay to help tuning if desired.
+  // (Omitted heavy drawing for brevity) -- MediaPipe already provides helpful debug methods if needed.
+
+  // Start hands processing by connecting the video camera to MediaPipe camera utils
+  // Camera start is handled above with Camera(...) which calls hands.send() per frame.
+
+  // --- Clean up on page unload ---
+  window.addEventListener('beforeunload', ()=>{
+    if(cameraStream) { cameraStream.getTracks().forEach(t=>t.stop()); }
+  });
+
+  // --- Helpful notes for the user (in-console) ---
+  console.log('WebVR hand-interactive demo ready. Use pinch (thumb+index) to grab and rotate shapes.\nIf camera permission denied, use touch drag. Enter VR for Cardboard via Enter VR button.');
+  </script>
+</body>
+</html>
